@@ -25,7 +25,8 @@ def get_db():
   try:
     yield db
   except Exception:
-    db.rollback()  #Rollback on ANY unhandled error 
+    db.rollback()  #Rollback on ANY unhandled error
+    raise 
   finally:
     db.close()   
 

@@ -49,7 +49,7 @@ def trigger_pull_request_review(repo_id:int,request:ReviewCreateRequest,db:Sessi
 
 #2.GET /repositories/{repo_id}/reviews - List all the past reviews for a repo
 @router.get(
-   '/repositories/{repo_id}',
+   '/repositories/{repo_id}/reviews',
    response_model=List[ReviewSummaryResponse]
 )
 def list_repository_reviews(repo_id:int,db:Session=Depends(get_db)):

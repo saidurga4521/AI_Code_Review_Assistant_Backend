@@ -11,7 +11,7 @@ from ai_code_review_assistant_backend.schemas.rag import QuestionRequest,Questio
 from ai_code_review_assistant_backend.services.rag_service import answer_codebase_question
 from ai_code_review_assistant_backend.api.v1.auth import get_current_user
 from ai_code_review_assistant_backend.db.models import User
-
+from ai_code_review_assistant_backend.services.vector_store import save_chunk_embeddings
 
 # create the router
 router=APIRouter(prefix='/repositories',tags=['Repositories'])
@@ -88,6 +88,7 @@ def trigger_indexing(repo_id:int,repo_path:str,db:Session=Depends(get_db)):
 
   try:
     chunks_count=index_repository_files(repo_id=repo.id,repo_path=repo_path,db=db)
+    save_chunk_embeddings(repo_id=repo.id, db=db)
     return {
       'message':f'Successfully indexed repository {repo.name}',
       'chunks_saved':chunks_count,
