@@ -3,7 +3,7 @@ from typing import Any,List,Dict
 from langchain_core.documents import Document
 from langchain_google_genai import GoogleGenerativeAIEmbeddings
 from ai_code_review_assistant_backend.config import settings
-from sentence_transformers import SentenceTransformer
+# from sentence_transformers import SentenceTransformer
 
 import json
 from sqlalchemy.orm import Session
@@ -11,8 +11,8 @@ from ai_code_review_assistant_backend.db.models import IndexedChunk
 
 
 # 1. Load the SentanceTransformer model (cached locally after first download)
-MODEL_NAME='all-MiniLM-L6-v2'
-model=SentenceTransformer(MODEL_NAME)
+# MODEL_NAME='all-MiniLM-L6-v2'
+# model=SentenceTransformer(MODEL_NAME)
 
 def get_embeddings_model():
     if not settings.GEMINI_API_KEY:
