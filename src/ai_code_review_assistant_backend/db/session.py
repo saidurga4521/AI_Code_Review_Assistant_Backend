@@ -5,6 +5,7 @@ from ai_code_review_assistant_backend.config import settings
 # 1.create the engine connected to postegreSQL
 engine=create_engine(
   settings.DATABASE_URL,
+  pool_pre_ping=True, #prod
   echo=False # Change to True if you want to see raw SQL logs in the terminal
 )
 
