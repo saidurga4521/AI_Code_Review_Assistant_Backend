@@ -4,7 +4,15 @@ from typing import List, Optional
 from fastapi import APIRouter,BackgroundTasks,Depends,HTTPException,status
 from sqlalchemy.orm import Session
 
-from ai_code_review_assistant_backend.db.models import Repository,IndexedChunk
+from ai_code_review_assistant_backend.db.models import (
+  Repository,
+  IndexedChunk,
+  PRReview,
+  ReviewFinding,
+  WriteAction,
+  DeveloperFeedback,
+  User,
+)
 from ai_code_review_assistant_backend.db.session import SessionLocal, get_db
 from ai_code_review_assistant_backend.schemas.repository import RepositoryResponse,RepositoryCreate,ChunkResponse 
 from ai_code_review_assistant_backend.services.indexing_service import index_repository_files
@@ -12,7 +20,6 @@ from ai_code_review_assistant_backend.services.indexing_service import index_rep
 from ai_code_review_assistant_backend.schemas.rag import QuestionRequest,QuestionResponse
 from ai_code_review_assistant_backend.services.rag_service import answer_codebase_question
 from ai_code_review_assistant_backend.api.v1.auth import get_current_user, verify_repo_access
-from ai_code_review_assistant_backend.db.models import User
 from ai_code_review_assistant_backend.services.github_app_service import download_repository_archive
 from ai_code_review_assistant_backend.services.vector_store import save_chunk_embeddings
 
@@ -174,5 +181,28 @@ def ask_codebase_question(repo_id:int,request:QuestionRequest,db:Session=Depends
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail=f"Error generating answer: {str(e)}"
         )
+
+
+#7.DELETE /repositories/{repo_id}
+@router.delete('/{repo_id}', status_code=status.HTTP_200_OK)
+def delete_repository(repo_id:int, db:Session=Depends(get_db), current_user:User=Depends(get_current_user)):
+  """
+  Delete a repository and all of its chunks, reviews, findings, actions, and feedback.
+  """
+  repo = verify_repo_access(repo_id=repo_id, current_user=current_user, db=db)
+
+  review_ids = [r.id for r in db.query(PRReview.id).filter(PRReview.repo_id == repo.id).all()]
+  if review_ids:
+    finding_ids = [f.id for f in db.query(ReviewFinding.id).filter(ReviewFinding.review_id.in_(review_ids)).all()]
+    if finding_ids:
+      db.query(DeveloperFeedback).filter(DeveloperFeedback.finding_id.in_(finding_ids)).delete(synchronize_session=False)
+      db.query(WriteAction).filter(WriteAction.finding_id.in_(finding_ids)).delete(synchronize_session=False)
+    db.query(ReviewFinding).filter(ReviewFinding.review_id.in_(review_ids)).delete(synchronize_session=False)
+    db.query(PRReview).filter(PRReview.id.in_(review_ids)).delete(synchronize_session=False)
+
+  db.query(IndexedChunk).filter(IndexedChunk.repo_id == repo.id).delete(synchronize_session=False)
+  db.delete(repo)
+  db.commit()
+  return {"status": "deleted", "repo_id": repo_id}
 
   

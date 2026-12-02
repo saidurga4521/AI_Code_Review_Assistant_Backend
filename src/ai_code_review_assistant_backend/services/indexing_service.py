@@ -1,3 +1,4 @@
+import json
 import os
 from pathlib import Path
 from typing import List,Dict,Any
@@ -108,7 +109,27 @@ def should_index_file(file_path:Path,max_size_kb:int = 500)->bool:
 #   return chunk_by_lines(str(file_path),code,chunk_size=chunk_size,overlap=overlap)
 
 
-def chunk_file(file_path:Path,chunk_size:int =600,chunk_overlap:int=100)->List[Dict[str,Any]]:
+def _extract_notebook_source(raw_json: str) -> str:
+  """Extract only markdown and code cell sources from .ipynb JSON, skipping outputs/metadata."""
+  try:
+    nb = json.loads(raw_json)
+  except json.JSONDecodeError:
+    return raw_json
+
+  sections = []
+  for idx, cell in enumerate(nb.get("cells", []), start=1):
+    cell_type = cell.get("cell_type")
+    if cell_type not in ("code", "markdown"):
+      continue
+    src = cell.get("source", "")
+    text = "".join(src) if isinstance(src, list) else str(src)
+    text = text.strip()
+    if text:
+      sections.append(f"# [Cell {idx} - {cell_type}]\n{text}")
+  return "\n\n".join(sections)
+
+
+def chunk_file(file_path:Path,chunk_size:int =1200,chunk_overlap:int=150)->List[Dict[str,Any]]:
   """
   Uses Langchain's Splitter to split files into chunks
   while keeping classes,functions, and methods together
@@ -123,10 +144,13 @@ def chunk_file(file_path:Path,chunk_size:int =600,chunk_overlap:int=100)->List[D
     print(f"Error reading {file_path}: {e}")
     return []
 
+  ext=file_path.suffix.lower()
+  if ext == '.ipynb':
+    code = _extract_notebook_source(code)
+
   if not code.strip():
     return []
-  ext=file_path.suffix.lower()
-  lang=EXTENSION_TO_LANGUAGE.get(ext)
+  lang=Language.PYTHON if ext == '.ipynb' else EXTENSION_TO_LANGUAGE.get(ext)
 
   #1.choose the language aware splitter if supported,else general text splitter
   if lang:
