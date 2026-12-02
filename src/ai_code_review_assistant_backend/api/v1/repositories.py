@@ -1,4 +1,6 @@
-from typing import List
+import os
+import tempfile
+from typing import List, Optional
 from fastapi import APIRouter,Depends,HTTPException,status
 from sqlalchemy.orm import Session
 
@@ -11,6 +13,7 @@ from ai_code_review_assistant_backend.schemas.rag import QuestionRequest,Questio
 from ai_code_review_assistant_backend.services.rag_service import answer_codebase_question
 from ai_code_review_assistant_backend.api.v1.auth import get_current_user, verify_repo_access
 from ai_code_review_assistant_backend.db.models import User
+from ai_code_review_assistant_backend.services.github_app_service import download_repository_archive
 from ai_code_review_assistant_backend.services.vector_store import save_chunk_embeddings
 
 # create the router
@@ -64,22 +67,44 @@ def get_repository(repo_id:int,db:Session=Depends(get_db),curr_user:User=Depends
 
 #4.POST/repositories/{repo_id}/index: Trigger indexing
 @router.post('/{repo_id}/index')
-def trigger_indexing(repo_id:int,repo_path:str,db:Session=Depends(get_db),current_user:User=Depends(get_current_user)):
+def trigger_indexing(
+  repo_id:int,
+  repo_path:Optional[str]=None,
+  db:Session=Depends(get_db),
+  current_user:User=Depends(get_current_user)
+):
   """
-  Trigger code indexing for repository folder and store chunks in postgreSQL
+  Trigger code indexing for a repository and store chunks + embeddings in PostgreSQL.
+  If `repo_path` is omitted, downloads and indexes the repository directly from GitHub.
   """
 
   repo=verify_repo_access(repo_id=repo_id, current_user=current_user, db=db)
 
   try:
-    chunks_count=index_repository_files(repo_id=repo.id,repo_path=repo_path,db=db)
-    save_chunk_embeddings(repo_id=repo.id, db=db)
+    if repo_path and repo_path.strip():
+      clean_path = repo_path.strip()
+      if not os.path.isdir(clean_path):
+        raise HTTPException(
+          status_code=status.HTTP_400_BAD_REQUEST,
+          detail=f"Local path '{clean_path}' not found on server. Leave repo_path empty to index directly from GitHub."
+        )
+      chunks_count=index_repository_files(repo_id=repo.id,repo_path=clean_path,db=db)
+      embeddings_count=save_chunk_embeddings(repo_id=repo.id, db=db)
+    else:
+      with tempfile.TemporaryDirectory() as tmpdir:
+        extracted_path = download_repository_archive(repo=repo, target_dir=tmpdir)
+        chunks_count=index_repository_files(repo_id=repo.id,repo_path=extracted_path,db=db)
+        embeddings_count=save_chunk_embeddings(repo_id=repo.id, db=db)
+
     return {
       'message':f'Successfully indexed repository {repo.name}',
       'chunks_saved':chunks_count,
+      'embeddings_saved':embeddings_count,
       'status':repo.status
     }
 
+  except HTTPException:
+    raise
   except Exception as e:
     raise HTTPException(
       status_code=500,

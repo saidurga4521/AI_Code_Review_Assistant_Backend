@@ -192,8 +192,9 @@ def index_repository_files(repo_id:int,repo_path:str,db:Session)->int:
   if not repo:
     raise ValueError(f"Repository with ID {repo_id} not found")
 
-  #1.update the status to INDEXING
+  #1.update the status to INDEXING and clear previous chunks so re-indexing doesn't duplicate
   repo.status ='INDEXING'
+  db.query(IndexedChunk).filter(IndexedChunk.repo_id == repo.id).delete()
   db.commit()
 
   total_chunks_saved=0
@@ -237,9 +238,11 @@ def index_repository_files(repo_id:int,repo_path:str,db:Session)->int:
     return total_chunks_saved       
 
   except Exception as e:
+    db.rollback()
     repo.status='FAILED'
     db.commit()
     print(f"Failed to Index repository:{e}")
+    raise
 
 
 

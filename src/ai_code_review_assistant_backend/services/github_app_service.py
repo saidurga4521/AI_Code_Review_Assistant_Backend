@@ -1,7 +1,10 @@
+import os
 import secrets
 import threading
 import time
+import zipfile
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
 from typing import Any, Dict, List, Optional
 
 import httpx
@@ -361,3 +364,67 @@ def fetch_push_diff(
         )
         resp.raise_for_status()
         return resp.text
+
+
+def _extract_owner_repo(repo: Repository) -> Optional[str]:
+    if repo.name and "/" in repo.name:
+        return repo.name.strip()
+    if repo.clone_url and "github.com/" in repo.clone_url:
+        part = repo.clone_url.split("github.com/", 1)[1].rstrip("/")
+        if part.endswith(".git"):
+            part = part[:-4]
+        if "/" in part:
+            return part
+    return None
+
+
+def download_repository_archive(repo: Repository, target_dir: str) -> str:
+    """
+    Download and safely extract a GitHub repository zipball into `target_dir`.
+    Uses an installation access token when available (supporting private repos).
+    Returns the extracted repository root directory path.
+    """
+    repo_full_name = _extract_owner_repo(repo)
+    if not repo_full_name:
+        raise ValueError(f"Cannot determine GitHub 'owner/repo' for repository '{repo.name}'.")
+
+    branch = repo.default_branch or "main"
+    zip_url = f"{GITHUB_API_BASE}/repos/{repo_full_name}/zipball/{branch}"
+
+    use_app_auth = (
+        repo.installation_id is not None
+        and bool(settings.GITHUB_APP_ID)
+        and bool(settings.GITHUB_PRIVATE_KEY)
+    )
+    if use_app_auth:
+        token = get_installation_access_token(repo.installation_id)
+        headers = _installation_headers(token)
+    else:
+        headers = {
+            "Accept": "application/vnd.github+json",
+            "User-Agent": "AI-Code-Review-Assistant/1.0",
+        }
+
+    zip_path = os.path.join(target_dir, "repo.zip")
+    with httpx.Client(timeout=60.0, follow_redirects=True) as client:
+        resp = client.get(zip_url, headers=headers)
+        resp.raise_for_status()
+        with open(zip_path, "wb") as f:
+            f.write(resp.content)
+
+    extract_base = Path(target_dir) / "extracted"
+    extract_base.mkdir(parents=True, exist_ok=True)
+    base_resolved = extract_base.resolve()
+
+    with zipfile.ZipFile(zip_path, "r") as zf:
+        for member in zf.infolist():
+            dest_path = (extract_base / member.filename).resolve()
+            if not str(dest_path).startswith(str(base_resolved)):
+                raise ValueError("Unsafe path detected in repository archive.")
+        zf.extractall(extract_base)
+
+    # GitHub zipballs wrap files inside a single top-level `<owner>-<repo>-<sha>` folder
+    subdirs = [p for p in extract_base.iterdir() if p.is_dir()]
+    if len(subdirs) == 1:
+        return str(subdirs[0])
+    return str(extract_base)

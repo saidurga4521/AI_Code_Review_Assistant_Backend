@@ -81,13 +81,15 @@ def save_chunk_embeddings(repo_id:int,db:Session)->int:
     print("All chunks already have embeddings")
     return 0
 
-  print(f"Generating Embeddings for {len(chunks)} chunks") 
+  print(f"Generating Embeddings for {len(chunks)} chunks")
 
-  texts=[chunk.content for chunk in chunks]
-  vectors=embed_documents(texts)
-
-  for chunk,vector in zip(chunks,vectors):
-    chunk.embedding_json=json.dumps(vector)
+  batch_size = 50
+  for i in range(0, len(chunks), batch_size):
+    batch_chunks = chunks[i:i + batch_size]
+    texts = [chunk.content for chunk in batch_chunks]
+    vectors = embed_documents(texts)
+    for chunk, vector in zip(batch_chunks, vectors):
+      chunk.embedding_json = json.dumps(vector)
 
   db.commit()
   print(f"Successfully Saved embeddings for {len(chunks)} chunks in PostegreSQL")
