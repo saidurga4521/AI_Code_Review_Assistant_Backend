@@ -62,6 +62,10 @@ class PRReview(Base):
   ## Relationship to findings
   findings=relationship('ReviewFinding',back_populates='review',cascade='all,delete-orphan')
 
+  @property
+  def commit_sha(self):
+    return self.commit_hash
+
   ## cascade='all, delete-orphan' means if a PR review is deleted, all its individual findings get cleaned up automatically
 
 class ReviewFinding(Base):

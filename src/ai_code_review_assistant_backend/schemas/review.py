@@ -24,7 +24,7 @@ class FindingResponse(BaseModel):
     description: str
     suggested_diff: Optional[str] = None
     evidence_snippet: Optional[str] = None
-    created_at: datetime.datetime
+    created_at: Optional[datetime.datetime] = None
     class Config:
         from_attributes = True
 
