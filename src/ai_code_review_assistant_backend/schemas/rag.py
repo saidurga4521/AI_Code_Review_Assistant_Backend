@@ -1,4 +1,4 @@
-from typing import List
+from typing import List, Optional
 from pydantic import BaseModel,Field
 
 #1.Request Body when developer asks
@@ -16,6 +16,7 @@ class EvidenceItem(BaseModel):
   start_line:int
   end_line:int
   similarity_score:float
+  snippet:Optional[str]=None
 
 #3.Response Body from LLM answer + citations
 
