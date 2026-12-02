@@ -1,11 +1,11 @@
 import os
 import tempfile
 from typing import List, Optional
-from fastapi import APIRouter,Depends,HTTPException,status
+from fastapi import APIRouter,BackgroundTasks,Depends,HTTPException,status
 from sqlalchemy.orm import Session
 
 from ai_code_review_assistant_backend.db.models import Repository,IndexedChunk
-from ai_code_review_assistant_backend.db.session import get_db
+from ai_code_review_assistant_backend.db.session import SessionLocal, get_db
 from ai_code_review_assistant_backend.schemas.repository import RepositoryResponse,RepositoryCreate,ChunkResponse 
 from ai_code_review_assistant_backend.services.indexing_service import index_repository_files
 
@@ -65,10 +65,30 @@ def get_repository(repo_id:int,db:Session=Depends(get_db),curr_user:User=Depends
   """
   return verify_repo_access(repo_id=repo_id, current_user=curr_user, db=db)
 
+def _generate_embeddings_background(repo_id: int) -> None:
+  db = SessionLocal()
+  repo = None
+  try:
+    repo = db.query(Repository).filter(Repository.id == repo_id).first()
+    save_chunk_embeddings(repo_id=repo_id, db=db)
+    if repo:
+      repo.status = "READY"
+      db.commit()
+  except Exception as exc:
+    db.rollback()
+    print(f"Background embedding failed for repo_id={repo_id}: {exc}")
+    if repo:
+      repo.status = "FAILED"
+      db.commit()
+  finally:
+    db.close()
+
+
 #4.POST/repositories/{repo_id}/index: Trigger indexing
 @router.post('/{repo_id}/index')
 def trigger_indexing(
   repo_id:int,
+  background_tasks:BackgroundTasks,
   repo_path:Optional[str]=None,
   db:Session=Depends(get_db),
   current_user:User=Depends(get_current_user)
@@ -89,12 +109,24 @@ def trigger_indexing(
           detail=f"Local path '{clean_path}' not found on server. Leave repo_path empty to index directly from GitHub."
         )
       chunks_count=index_repository_files(repo_id=repo.id,repo_path=clean_path,db=db)
-      embeddings_count=save_chunk_embeddings(repo_id=repo.id, db=db)
     else:
       with tempfile.TemporaryDirectory() as tmpdir:
         extracted_path = download_repository_archive(repo=repo, target_dir=tmpdir)
         chunks_count=index_repository_files(repo_id=repo.id,repo_path=extracted_path,db=db)
-        embeddings_count=save_chunk_embeddings(repo_id=repo.id, db=db)
+
+    # Gemini Free Tier allows 100 embed requests/minute; pace larger repos in background
+    if chunks_count > 80:
+      repo.status = "INDEXING"
+      db.commit()
+      background_tasks.add_task(_generate_embeddings_background, repo_id=repo.id)
+      return {
+        'message':f'Extracted {chunks_count} chunks for {repo.name}. Generating embeddings in background...',
+        'chunks_saved':chunks_count,
+        'embeddings_saved':0,
+        'status':'INDEXING'
+      }
+
+    embeddings_count=save_chunk_embeddings(repo_id=repo.id, db=db)
 
     return {
       'message':f'Successfully indexed repository {repo.name}',
@@ -106,6 +138,9 @@ def trigger_indexing(
   except HTTPException:
     raise
   except Exception as e:
+    db.rollback()
+    repo.status = "FAILED"
+    db.commit()
     raise HTTPException(
       status_code=500,
       detail=f"Indexing failed {str(e)}"

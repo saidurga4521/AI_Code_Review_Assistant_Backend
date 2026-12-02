@@ -1,11 +1,12 @@
+import json
+import re
+import time
 import numpy as np
 from typing import Any,List,Dict
 from langchain_core.documents import Document
 from langchain_google_genai import GoogleGenerativeAIEmbeddings
 from ai_code_review_assistant_backend.config import settings
-# from sentence_transformers import SentenceTransformer
 
-import json
 from sqlalchemy.orm import Session
 from ai_code_review_assistant_backend.db.models import IndexedChunk
 
@@ -83,18 +84,39 @@ def save_chunk_embeddings(repo_id:int,db:Session)->int:
 
   print(f"Generating Embeddings for {len(chunks)} chunks")
 
-  batch_size = 50
+  batch_size = 40
+  saved_count = 0
+
   for i in range(0, len(chunks), batch_size):
     batch_chunks = chunks[i:i + batch_size]
     texts = [chunk.content for chunk in batch_chunks]
-    vectors = embed_documents(texts)
+
+    # Retry automatically on Gemini Free Tier 100-requests/min (429 RESOURCE_EXHAUSTED)
+    vectors = None
+    for attempt in range(4):
+      try:
+        vectors = embed_documents(texts)
+        break
+      except Exception as exc:
+        err_msg = str(exc)
+        is_rate_limit = "429" in err_msg or "RESOURCE_EXHAUSTED" in err_msg
+        if not is_rate_limit or attempt == 3:
+          raise
+        match = re.search(r"retry in (\d+(?:\.\d+)?)s", err_msg, flags=re.IGNORECASE)
+        wait_seconds = (float(match.group(1)) + 2.0) if match else 60.0
+        print(f"Gemini embedding rate limit reached. Waiting {wait_seconds:.1f}s before retry...")
+        time.sleep(wait_seconds)
+
     for chunk, vector in zip(batch_chunks, vectors):
       chunk.embedding_json = json.dumps(vector)
+      saved_count += 1
 
-  db.commit()
-  print(f"Successfully Saved embeddings for {len(chunks)} chunks in PostegreSQL")
+    # Commit each batch immediately so completed embeddings are preserved
+    db.commit()
 
-  return len(chunks)
+  print(f"Successfully Saved embeddings for {saved_count} chunks in PostgreSQL")
+
+  return saved_count
 
 
 def search_codebase(query:str,repo_id:int,db:Session,top_k:int=5)->List[Dict[str,Any]]:
