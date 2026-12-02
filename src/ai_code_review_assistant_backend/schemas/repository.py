@@ -18,6 +18,10 @@ class RepositoryResponse(BaseModel):
   default_branch:str
   status:str
   created_at:datetime.datetime
+  github_repo_id:Optional[int] = None
+  installation_id:Optional[int] = None
+  is_private:bool = False
+  connection_status:Optional[str] = "CONNECTED"
 
   class Config:
     from_attributes=True # Allows Pydantic to read directly from SQLAlchemy models

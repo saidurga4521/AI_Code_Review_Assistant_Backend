@@ -1,5 +1,5 @@
 import datetime
-from sqlalchemy import Column,Integer,String,DateTime,ForeignKey,Text,Boolean
+from sqlalchemy import Column,Integer,String,DateTime,ForeignKey,Text,Boolean,BigInteger
 from sqlalchemy.orm import relationship
 from ai_code_review_assistant_backend.db.session import Base
 
@@ -13,6 +13,12 @@ class Repository(Base):
   default_branch=Column(String(100),default='main')
   status=Column(String(50),default='UNINDEXED') # UNINDEXED, INDEXING, READY, FAILED
   created_at =Column(DateTime,default=datetime.datetime.now)
+  github_repo_id=Column(BigInteger,unique=True,index=True,nullable=True)
+  installation_id=Column(BigInteger,ForeignKey('github_installations.installation_id'),nullable=True,index=True)
+  is_private=Column(Boolean,default=False)
+  connection_status=Column(String(50),default='CONNECTED') # CONNECTED, DISCONNECTED, UNINSTALLED
+
+  installation=relationship('GitHubInstallation',back_populates='repositories')
 
   # Link back to user
   owner=relationship('User',back_populates='repositories')
@@ -123,11 +129,33 @@ class User(Base):
   is_superuser=Column(Boolean,default=True)
   created_at=Column(DateTime,default=datetime.datetime.now)
 
+  github_installations=relationship('GitHubInstallation',back_populates='user',cascade='all,delete-orphan')
   #Relationship to owned repositories
   repositories=relationship('Repository',back_populates='owner',cascade="all,delete-orphan")
 
+class GitHubInstallation(Base):
+  __tablename__ = 'github_installations'
 
-   
+  id=Column(Integer,primary_key=True,index=True)
+  installation_id=Column(BigInteger,unique=True,index=True,nullable=False)
+  user_id=Column(Integer,ForeignKey('users.id'),nullable=False,index=True)
+  account_login=Column(String(255),nullable=True)
+  account_type=Column(String(50),nullable=True) # User or Organization
+  is_active=Column(Boolean,default=True)
+  created_at=Column(DateTime,default=datetime.datetime.now)
+  updated_at=Column(DateTime,default=datetime.datetime.now,onupdate=datetime.datetime.now)
+
+  user=relationship('User',back_populates='github_installations')
+  repositories=relationship('Repository',back_populates='installation')
+
+
+class WebhookDelivery(Base):
+  __tablename__ = 'webhook_deliveries'
+
+  id=Column(Integer,primary_key=True,index=True)
+  delivery_id=Column(String(100),unique=True,index=True,nullable=False)
+  event_type=Column(String(100),nullable=False)
+  received_at=Column(DateTime,default=datetime.datetime.now) 
 
 
 

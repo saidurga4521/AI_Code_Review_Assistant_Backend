@@ -873,3 +873,79 @@ Authorization: Bearer eyJhbGci...
 - `.encode('utf-8')` turns text into bytes. `.decode('utf-8')` turns bytes back into text.
 - `Depends(...)` runs a function before the route and gives the result to it.
 - A hash is one-way. A token is signed. Neither is the same as encryption.
+
+---
+
+# Multi-Tenant GitHub App Integration (`github_app_service` + `github` router + updated `webhooks`)
+
+## What this architecture does
+
+- Previously, every repository had to be added manually and webhooks only worked for public repos.
+- Now, **any user** on the website can click **Connect GitHub**, install the public GitHub App once, choose repositories (public or private), and automatically receive AI PR/push reviews in their own dashboard.
+- One user's repositories, reviews, pending actions, and feedback are strictly isolated from all other users.
+
+## Environment Variables Required
+
+Add these in `.env` (local) and Render **Environment Variables** (production):
+
+- `GITHUB_APP_ID`: Numeric App ID from GitHub App General settings.
+- `GITHUB_APP_SLUG`: The URL slug of your app (from `https://github.com/apps/<slug>`).
+- `GITHUB_PRIVATE_KEY`: Contents of your downloaded `.pem` private key (multiline or `\n`-escaped single line).
+- `GITHUB_WEBHOOK_SECRET`: Secret used to verify `X-Hub-Signature-256`.
+- `GITHUB_CLIENT_ID` / `GITHUB_CLIENT_SECRET`: Optional OAuth credentials if "Request user authorization (OAuth) during installation" is enabled on your GitHub App.
+- `FRONTEND_URL`: Frontend origin (e.g. `http://localhost:5173` or deployed Vercel/Netlify URL).
+
+## Database Tables & Columns Added
+
+1. **`github_installations` (`GitHubInstallation`)**:
+   - Maps each GitHub `installation_id` to the website `user_id` (`account_login`, `account_type`, `is_active`).
+2. **`repositories` (`Repository`) new columns**:
+   - `github_repo_id` (`BigInteger`), `installation_id`, `is_private`, `connection_status` (`CONNECTED`, `DISCONNECTED`, `UNINSTALLED`).
+3. **`webhook_deliveries` (`WebhookDelivery`)**:
+   - Stores GitHub's `X-GitHub-Delivery` UUID immediately so webhook retries never trigger duplicate AI reviews.
+
+## How GitHub App Authentication Works (`services/github_app_service.py`)
+
+1. **App JWT (`create_github_app_jwt`)**:
+   - Signs a short-lived (9-minute) `RS256` JWT using `GITHUB_APP_ID` and `GITHUB_PRIVATE_KEY`.
+   - Proves to GitHub that requests come from your GitHub App.
+2. **Installation Access Token (`get_installation_access_token`)**:
+   - Exchanges the App JWT at `POST /app/installations/{id}/access_tokens` for a short-lived token scoped to that user's installation.
+   - Cached in memory with thread lock and automatically refreshed when <2 minutes remain before expiry.
+   - **Never returned to the frontend** — used strictly on the backend to sync repositories and fetch diffs for **private repositories** (`Accept: application/vnd.github.v3.diff`).
+
+## Multi-User Connect & Callback Flow (`api/v1/github.py`)
+
+1. `GET /api/v1/github/connect-url` (authenticated): Returns `https://github.com/apps/<slug>/installations/new?state=<signed_state>`.
+2. User installs the GitHub App on GitHub and selects repositories.
+3. GitHub redirects back to `/github/callback?installation_id=...&setup_action=...` on the React frontend.
+4. Frontend calls `POST /api/v1/github/callback` with the user's Bearer JWT.
+5. Backend verifies `state` (and OAuth `code` if configured), confirms no other website user owns that `installation_id`, saves `GitHubInstallation`, and syncs selected repositories into PostgreSQL.
+6. `GET /api/v1/github/status` returns connection state (`connected`, `account_login`, `manage_url`, `connected_repos_count`), and `POST /api/v1/github/sync` manually re-syncs repositories.
+
+## Updated Centralized Webhook Flow (`api/v1/webhooks.py`)
+
+1. **Signature check**: Verifies raw bytes against `X-Hub-Signature-256` using `hmac.compare_digest`.
+2. **Delivery deduplication**: Records `X-GitHub-Delivery` in `webhook_deliveries` and skips duplicate deliveries.
+3. **Lifecycle events**:
+   - `installation`: Handles `created`, `deleted` (marks `UNINSTALLED`), `suspend`, `unsuspend`.
+   - `installation_repositories`: Adds new repos (`CONNECTED`) and marks deselected repos (`DISCONNECTED`).
+4. **Async PR & Push reviews (`BackgroundTasks`)**:
+   - Handles `pull_request` (`opened`, `synchronize`, `reopened`) and `push`.
+   - Auto-registers new repos tied to an active `GitHubInstallation`.
+   - Skips duplicate `(repo_id, pr_number, commit_hash)` reviews.
+   - Queues diff-fetch + `review_pull_request()` inside FastAPI `BackgroundTasks` (with its own `SessionLocal()` DB session) and immediately returns `202 Accepted` so GitHub webhooks never time out.
+
+## Multi-Tenant Security Hardening
+
+- Shared `verify_repo_access(repo_id, current_user, db)` helper in `api/v1/auth.py` protects repository, chunk, Q&A, PR review, feedback, and human-in-the-loop action endpoints.
+- Users can only view and manage repositories, reviews, findings, and pending actions belonging to their own account.
+
+## Running Tests
+
+Run the GitHub integration & multi-tenant security tests locally:
+
+```bash
+python -m unittest discover -s tests -v
+```
+*(Or `uv run pytest -v` after syncing dev dependencies with `uv sync`.)*

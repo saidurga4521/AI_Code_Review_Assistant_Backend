@@ -1,21 +1,25 @@
 import datetime
 from typing import List,Dict,Any,Optional
 from sqlalchemy.orm import Session
-from ai_code_review_assistant_backend.db.models import WriteAction,ReviewFinding
+from ai_code_review_assistant_backend.db.models import WriteAction,ReviewFinding,PRReview,Repository
 
 
 
-def get_pending_actions(db:Session)->List[Dict[str,Any]]:
+def get_pending_actions(db:Session,user_id:Optional[int]=None)->List[Dict[str,Any]]:
   """
-  Fetch all staged actions awaiting for human review
+  Fetch staged actions awaiting human review, scoped to `user_id` when provided.
   """
-  pending =(
+  query=(
     db.query(WriteAction,ReviewFinding)
     .outerjoin(ReviewFinding,WriteAction.finding_id == ReviewFinding.id)
+    .outerjoin(PRReview,ReviewFinding.review_id == PRReview.id)
+    .outerjoin(Repository,PRReview.repo_id == Repository.id)
     .filter(WriteAction.status == 'PENDING_APPROVAL')
-    .order_by(WriteAction.created_at.desc())
-    .all()
   )
+  if user_id is not None:
+    query = query.filter(Repository.user_id == user_id)
+
+  pending = query.order_by(WriteAction.created_at.desc()).all()
 
   results=[]
   for action,finding in pending:

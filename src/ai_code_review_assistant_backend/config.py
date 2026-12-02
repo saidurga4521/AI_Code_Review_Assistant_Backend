@@ -23,6 +23,14 @@ class Settings(BaseSettings):
   ## Webhook settings
   GITHUB_WEBHOOK_SECRET:Optional[str]=Field(default=None)
 
+  ## GitHub App Settings
+  GITHUB_APP_ID: Optional[str] = Field(default=None)
+  GITHUB_APP_SLUG: Optional[str] = Field(default=None)  # e.g. "ai-code-reviewer-saidurga" (the name in github.com/apps/<slug>)
+  GITHUB_PRIVATE_KEY: Optional[str] = Field(default=None)
+  GITHUB_CLIENT_ID: Optional[str] = Field(default=None)
+  GITHUB_CLIENT_SECRET: Optional[str] = Field(default=None)
+  FRONTEND_URL: str = Field(default="http://localhost:5173")
+
   ##JWT SECRET KEY
   JWT_SECRET_KEY:str=Field(default='09d25e094faa6ca2556c818166b7a9563b93f7099f6f0f4caa6cf63b88e8d3e7')
   ALGORITHM:str ='HS256'

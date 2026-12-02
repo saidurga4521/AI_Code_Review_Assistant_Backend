@@ -5,7 +5,7 @@ from typing import Optional
 from sqlalchemy.orm import Session
 from ai_code_review_assistant_backend.db.session import get_db
 from ai_code_review_assistant_backend.schemas.auth import UserResponse,UserRegisterRequest,UserLoginRequest,TokenResponse
-from ai_code_review_assistant_backend.db.models import User
+from ai_code_review_assistant_backend.db.models import User, Repository
 from ai_code_review_assistant_backend.services.auth_service import decode_access_token,hash_password,verify_password,create_access_token
 
 
@@ -118,5 +118,23 @@ def get_currrent_user_profile(current_user:User=Depends(get_current_user)):
   Requires Bearer JWT token
   """
   return current_user
+
+
+def verify_repo_access(repo_id: int, current_user: User, db: Session) -> Repository:
+  """
+  Ensure repository exists and belongs to `current_user` (unless superuser).
+  """
+  repo = db.query(Repository).filter(Repository.id == repo_id).first()
+  if not repo:
+    raise HTTPException(
+      status_code=status.HTTP_404_NOT_FOUND,
+      detail=f"Repository with ID {repo_id} not found.",
+    )
+  if not current_user.is_superuser and repo.user_id != current_user.id:
+    raise HTTPException(
+      status_code=status.HTTP_403_FORBIDDEN,
+      detail="You do not have permission to access this repository.",
+    )
+  return repo
   
 

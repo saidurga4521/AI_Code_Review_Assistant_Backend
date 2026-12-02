@@ -2,9 +2,10 @@ from typing  import List,Any
 from fastapi import APIRouter,Depends,status,HTTPException
 from sqlalchemy.orm import Session
 
+from ai_code_review_assistant_backend.api.v1.auth import get_current_user, verify_repo_access
 from ai_code_review_assistant_backend.schemas.review import ReviewDetailResponse,ReviewCreateRequest,ReviewSummaryResponse
 from ai_code_review_assistant_backend.db.session import get_db
-from ai_code_review_assistant_backend.db.models import Repository,PRReview
+from ai_code_review_assistant_backend.db.models import Repository,PRReview,User
 from ai_code_review_assistant_backend.services.review_service import review_pull_request
 
 router=APIRouter(tags=['PR Reviews'])
@@ -15,19 +16,13 @@ router=APIRouter(tags=['PR Reviews'])
   response_model=ReviewDetailResponse,
   status_code=status.HTTP_201_CREATED
 )
-def trigger_pull_request_review(repo_id:int,request:ReviewCreateRequest,db:Session=Depends(get_db)):
+def trigger_pull_request_review(repo_id:int,request:ReviewCreateRequest,db:Session=Depends(get_db),current_user:User=Depends(get_current_user)):
   """
   Submit a Git Diff to be audited by AI Review Assistant
   Evalutes BUG_RISK,SECURITY,MISSING_TESTS and Architecture
   Saves findings
   """
-  repo=db.query(Repository).filter(Repository.id == repo_id).first()
-  if not repo:
-    raise HTTPException(
-      status_code=status.HTTP_404_NOT_FOUND,
-      detail=f"Repository with ID {repo_id} not found"
-
-    )
+  verify_repo_access(repo_id=repo_id, current_user=current_user, db=db)
 
   try:
     review_result=review_pull_request(
@@ -52,24 +47,19 @@ def trigger_pull_request_review(repo_id:int,request:ReviewCreateRequest,db:Sessi
    '/repositories/{repo_id}/reviews',
    response_model=List[ReviewSummaryResponse]
 )
-def list_repository_reviews(repo_id:int,db:Session=Depends(get_db)):
+def list_repository_reviews(repo_id:int,db:Session=Depends(get_db),current_user:User=Depends(get_current_user)):
    """
    List all past pull requests reviews conducted for this repo
    """
 
-   repo = db.query(Repository).filter(Repository.id == repo_id).first()
-   if not repo:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail=f"Repository with ID {repo_id} not found"
-        )
+   verify_repo_access(repo_id=repo_id, current_user=current_user, db=db)
 
    results=db.query(PRReview).filter(PRReview.repo_id == repo_id).order_by(PRReview.created_at.desc()).all()
    return results
 
 #3.GET /reviews/{review_id} -Get single review with all findings
 @router.get('/reviews/{review_id}',response_model=ReviewDetailResponse)
-def get_review_detail(review_id:int,db:Session=Depends(get_db)):
+def get_review_detail(review_id:int,db:Session=Depends(get_db),current_user:User=Depends(get_current_user)):
    """
    Retrieve full details of specific review,including all flagged findings
    """
@@ -80,5 +70,6 @@ def get_review_detail(review_id:int,db:Session=Depends(get_db)):
             status_code=status.HTTP_404_NOT_FOUND,
             detail=f"Review with ID {review_id} not found"
         )
+   verify_repo_access(repo_id=review.repo_id, current_user=current_user, db=db)
    return review
    
