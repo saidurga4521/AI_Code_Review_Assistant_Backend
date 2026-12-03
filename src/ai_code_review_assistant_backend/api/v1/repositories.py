@@ -18,7 +18,7 @@ from ai_code_review_assistant_backend.schemas.repository import RepositoryRespon
 from ai_code_review_assistant_backend.services.indexing_service import index_repository_files
 
 from ai_code_review_assistant_backend.schemas.rag import QuestionRequest,QuestionResponse
-from ai_code_review_assistant_backend.services.rag_service import answer_codebase_question
+from ai_code_review_assistant_backend.services.rag_service import answer_codebase_question, build_ai_http_exception
 from ai_code_review_assistant_backend.api.v1.auth import get_current_user, verify_repo_access
 from ai_code_review_assistant_backend.services.github_app_service import download_repository_archive
 from ai_code_review_assistant_backend.services.vector_store import save_chunk_embeddings
@@ -148,10 +148,7 @@ def trigger_indexing(
     db.rollback()
     repo.status = "FAILED"
     db.commit()
-    raise HTTPException(
-      status_code=500,
-      detail=f"Indexing failed {str(e)}"
-    )
+    raise build_ai_http_exception(e, "Indexing failed")
 
 #5.GET/repositories/{repo_id}/chunks:View all chunks for a repo
 @router.get('/{repo_id}/chunks',response_model=List[ChunkResponse])
@@ -177,10 +174,7 @@ def ask_codebase_question(repo_id:int,request:QuestionRequest,db:Session=Depends
     result=answer_codebase_question(query=request.query,repo_id=repo_id,db=db)
     return result
   except Exception as e:
-       raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=f"Error generating answer: {str(e)}"
-        )
+    raise build_ai_http_exception(e, "Error generating answer")
 
 
 #7.DELETE /repositories/{repo_id}

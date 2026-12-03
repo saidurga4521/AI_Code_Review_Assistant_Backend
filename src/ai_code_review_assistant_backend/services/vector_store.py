@@ -100,10 +100,13 @@ def save_chunk_embeddings(repo_id:int,db:Session)->int:
       except Exception as exc:
         err_msg = str(exc)
         is_rate_limit = "429" in err_msg or "RESOURCE_EXHAUSTED" in err_msg
-        if not is_rate_limit or attempt == 3:
+        is_daily_limit = "PerDay" in err_msg
+        if not is_rate_limit or is_daily_limit or attempt == 3:
           raise
         match = re.search(r"retry in (\d+(?:\.\d+)?)s", err_msg, flags=re.IGNORECASE)
         wait_seconds = (float(match.group(1)) + 2.0) if match else 60.0
+        if wait_seconds > 120.0:
+          raise
         print(f"Gemini embedding rate limit reached. Waiting {wait_seconds:.1f}s before retry...")
         time.sleep(wait_seconds)
 

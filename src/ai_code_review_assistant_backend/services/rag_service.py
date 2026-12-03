@@ -1,4 +1,5 @@
 from typing import Dict,Any,List
+from fastapi import HTTPException,status
 from sqlalchemy.orm import Session
 from langchain_google_genai import ChatGoogleGenerativeAI
 from langchain_core.messages import SystemMessage,HumanMessage
@@ -7,6 +8,31 @@ from ai_code_review_assistant_backend.config import settings
 from ai_code_review_assistant_backend.services.vector_store import search_codebase
 
 # 1.Intialise gemini-3.5-flash-lite
+def build_ai_http_exception(exc: Exception, prefix: str) -> HTTPException:
+  """Translate Gemini 429/quota failures into HTTP 429 Too Many Requests for frontend toasts."""
+  err_msg = str(exc)
+  is_rate_limit = (
+    "429" in err_msg
+    or "RESOURCE_EXHAUSTED" in err_msg
+    or "too many requests" in err_msg.lower()
+    or "rate limit" in err_msg.lower()
+    or "quota exceeded" in err_msg.lower()
+  )
+  if is_rate_limit:
+    if "PerDay" in err_msg:
+      detail = "Too many requests: Daily AI quota exceeded. Please try again later."
+    else:
+      detail = "Too many requests: AI rate limit reached. Please wait a minute and try again."
+    return HTTPException(
+      status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+      detail=detail,
+    )
+  return HTTPException(
+    status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+    detail=f"{prefix}: {err_msg}",
+  )
+
+
 def get_llm():
   if not settings.GEMINI_API_KEY:
     raise ValueError('GEMINI_API_KEY is not set in your .env file')

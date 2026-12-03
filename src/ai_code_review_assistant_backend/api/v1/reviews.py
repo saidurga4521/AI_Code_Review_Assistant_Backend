@@ -7,6 +7,7 @@ from ai_code_review_assistant_backend.schemas.review import ReviewDetailResponse
 from ai_code_review_assistant_backend.db.session import get_db
 from ai_code_review_assistant_backend.db.models import Repository,PRReview,User
 from ai_code_review_assistant_backend.services.review_service import review_pull_request
+from ai_code_review_assistant_backend.services.rag_service import build_ai_http_exception
 
 router=APIRouter(tags=['PR Reviews'])
 #1.POST /repositories/{repo_id}/review -Trigger a code review
@@ -33,10 +34,7 @@ def trigger_pull_request_review(repo_id:int,request:ReviewCreateRequest,db:Sessi
       commit_sha=request.commit_sha
     )
   except Exception as e:
-      raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=f"Error executing PR review: {str(e)}"
-      )
+      raise build_ai_http_exception(e, "Error executing PR review")
 
   # fetch the newly created record with its findings populated
   review_record=db.query(PRReview).filter(PRReview.id == review_result['review_id']).first()
